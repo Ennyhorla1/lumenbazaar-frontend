@@ -8,6 +8,9 @@ import { ThemeProvider } from "@/components/layout/theme-provider";
 import { MotionProvider } from "@/hooks/motion-context";
 import { NetworkStatusProvider } from "@/components/layout/network-status-provider";
 import { SellerSessionProvider } from "@/components/seller/seller-session-provider";
+import { SchemaCompatibilityBanner } from "@/components/ui/surfaces";
+import { apiClient } from "@/services/api/client";
+import { useEffect, useState as useReactState } from "react";
 import { loadRuntimeConfig } from "@/config/runtime";
 import { createQueryClient } from "@/services/api/query";
 import {
@@ -74,6 +77,48 @@ function generateSessionId(): string {
 export function Providers({ children }: { children: React.ReactNode }) {
   const [queryClient] = useState(() => createQueryClient());
   const [telemetryService] = useState(() => initializeTelemetry());
+  const [schemaStatus, setSchemaStatus] = useState<"compatible" | "incompatible" | "unknown">("compatible");
+  const [backendRevision, setBackendRevision] = useState<string | undefined>();
+  const config = loadRuntimeConfig();
+
+  useEffect(() => {
+    let mounted = true;
+
+    async function checkCompatibility() {
+      try {
+        const version = await apiClient.getVersion();
+        const readiness = await apiClient.getReadiness();
+        const supported = await apiClient.getSupported();
+
+        const rev = version.commit ?? version.version;
+        const expected = config.schemaRevision;
+
+        if (!mounted) return;
+        setBackendRevision(rev);
+
+        if (version.version !== "0.1.0" || !readiness.ok) {
+          setSchemaStatus("incompatible");
+        } else if (rev && expected && rev !== expected && version.version !== expected) {
+          setSchemaStatus("incompatible");
+        } else {
+          setSchemaStatus("compatible");
+        }
+      } catch {
+        if (!mounted) return;
+        setSchemaStatus("unknown");
+      }
+    }
+
+    checkCompatibility();
+
+    return () => {
+      mounted = false;
+    };
+  }, [config.schemaRevision]);
+
+  function handleRefresh() {
+    window.location.reload();
+  }
 
   return (
     <QueryClientProvider client={queryClient}>
@@ -81,7 +126,15 @@ export function Providers({ children }: { children: React.ReactNode }) {
         <MotionProvider>
         <NetworkStatusProvider>
           <TelemetryProvider service={telemetryService}>
-            <SellerSessionProvider>{children}</SellerSessionProvider>
+            <SellerSessionProvider>
+              <SchemaCompatibilityBanner
+                status={schemaStatus}
+                expectedRevision={config.schemaRevision}
+                backendRevision={backendRevision}
+                onRefresh={handleRefresh}
+              />
+              {children}
+            </SellerSessionProvider>
           </TelemetryProvider>
         </NetworkStatusProvider>
         </MotionProvider>

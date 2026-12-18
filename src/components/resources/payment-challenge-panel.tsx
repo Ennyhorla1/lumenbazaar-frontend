@@ -37,6 +37,8 @@ import {
 import { explorerTransactionUrl } from "@/services/payments";
 
 import { DetailField } from "./detail-field";
+import { PriceRevisionWarningModal } from "./price-revision-warning-modal";
+import { compareResourcePriceSnapshot, type PriceRevision } from "../../services/resource-detail";
 
 type PaymentChallengePanelProps = {
   resource: Resource;
@@ -57,6 +59,9 @@ export function PaymentChallengePanel({ resource, source }: PaymentChallengePane
   const [clock, setClock] = useState(() => Date.now());
   const [summaryArmed, setSummaryArmed] = useState(false);
   const [summaryCopied, setSummaryCopied] = useState(false);
+  const [priceRevision, setPriceRevision] = useState<PriceRevision | undefined>(undefined);
+  const [revisionAcknowledged, setRevisionAcknowledged] = useState(false);
+  const [showRevisionModal, setShowRevisionModal] = useState(false);
   const activeRequest = useRef<AbortController | null>(null);
   const fingerprint = useRef<string | undefined>(undefined);
   const errorId = useId();
@@ -123,6 +128,14 @@ export function PaymentChallengePanel({ resource, source }: PaymentChallengePane
         { previousFingerprint: fingerprint.current }
       );
       fingerprint.current = next.fingerprint;
+      const revision = compareResourcePriceSnapshot(resource, next);
+      setPriceRevision(revision);
+      if (revision !== undefined) {
+        setRevisionAcknowledged(false);
+        setShowRevisionModal(true);
+      } else {
+        setRevisionAcknowledged(true);
+      }
       setChallenge(next);
       setClock(Date.now());
     } catch (caught) {
@@ -139,6 +152,10 @@ export function PaymentChallengePanel({ resource, source }: PaymentChallengePane
 
   async function authorize() {
     if (challenge === undefined || paymentLocked) return;
+    if (priceRevision !== undefined && !revisionAcknowledged) {
+      setShowRevisionModal(true);
+      return;
+    }
     // Prevent expired challenges from reaching wallet signing.
     if (isChallengeExpired(challenge)) {
       setError(
@@ -495,6 +512,17 @@ export function PaymentChallengePanel({ resource, source }: PaymentChallengePane
         ) : null}
         {outcome !== undefined ? <PaymentOutcome outcome={outcome} /> : null}
       </CardBody>
+      {priceRevision !== undefined ? (
+        <PriceRevisionWarningModal
+          open={showRevisionModal}
+          revision={priceRevision}
+          onClose={() => setShowRevisionModal(false)}
+          onAcknowledge={() => {
+            setRevisionAcknowledged(true);
+            setShowRevisionModal(false);
+          }}
+        />
+      ) : null}
     </Card>
   );
 }
